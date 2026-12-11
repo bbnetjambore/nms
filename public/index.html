@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PPPoE Network Planner</title>
+<style>
+:root{--bg:#10151c;--pn:#18202a;--ln:#2a3544;--tx:#e6edf3;--mu:#8b9bb0;--ok:#2ecc71;--bad:#ef4444;--warn:#f5a524;--odp:#3b82f6}
+*{box-sizing:border-box}
+body{margin:0;display:flex;height:100vh;font:14px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+aside{width:310px;flex:none;background:var(--pn);border-right:1px solid var(--ln);display:flex;flex-direction:column}
+aside>*{padding:10px 14px}
+h1{font-size:16px;margin:0;padding-bottom:2px}
+.badge{display:inline-block;font-size:12px;color:var(--mu)}
+.badge i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mu);margin-right:6px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;border-bottom:1px solid var(--ln)}
+.stats div{text-align:center}.stats b{display:block;font-size:20px}.stats span{font-size:11px;color:var(--mu)}
+input,select,textarea{width:100%;background:#0d1219;border:1px solid var(--ln);color:var(--tx);border-radius:6px;padding:7px 9px;font:inherit}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--odp);outline-offset:1px}
+#list{flex:1;overflow:auto;padding:0}
+.it{display:flex;gap:9px;align-items:center;padding:8px 14px;cursor:pointer;border-bottom:1px solid #202b38}
+.it:hover{background:#1f2a37}.it small{color:var(--mu);display:block}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}.sq{width:10px;height:10px;background:var(--odp);flex:none}
+.stats div{cursor:pointer;border-radius:6px}.stats div:hover,.stats div.on{background:#243142}.tag{text-align:center;font-weight:700;letter-spacing:.14em;font-size:11px;color:#fff;background:#3b82f6;border-radius:4px;padding:2px 0;margin-bottom:6px}.tag.m{background:#16a34a}.grp{font-size:12px;color:var(--mu);padding:8px 14px 4px}
+.lg{font-size:12px;color:var(--mu);border-top:1px solid var(--ln)}
+main{flex:1}#map{width:100%;height:100%}
+#ctx{position:fixed;display:none;z-index:9;background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0008}
+#ctx div{padding:8px 14px;border-radius:5px;cursor:pointer}#ctx div:hover{background:#243142}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:10}
+#box{background:var(--pn);border:1px solid var(--ln);border-radius:10px;width:min(520px,94vw);max-height:92vh;overflow:auto;padding:18px}
+#box h2{margin:0 0 2px;font-size:17px}#box .co{color:var(--mu);font-size:12px;margin-bottom:10px}
+#fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#fields label{font-size:12px;color:var(--mu)}#fields label.w{grid-column:1/-1}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+button{border:0;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer;background:#2a3544;color:var(--tx)}
+button.p{background:var(--odp);color:#fff}button.d{background:#7f1d1d}
+.iw{color:#1a202c;min-width:260px;font:13px/1.5 "Segoe UI",system-ui,sans-serif}.iw h3{margin:0 0 4px;font-size:15px}
+.iw td{padding:1px 8px 1px 0;vertical-align:top}.iw td:first-child{color:#64748b}.iw button{margin:8px 6px 0 0;padding:5px 10px}
+@media(max-width:760px){body{flex-direction:column}aside{width:100%;height:40vh}main{height:60vh}}
+</style></head><body>
+<aside>
+  <div><h1>PPPoE Network Planner</h1><span class="badge" id="mt"><i></i>Menghubungkan MikroTik…</span></div>
+  <div class="stats" id="stats"></div>
+  <div><input id="q" placeholder="Cari nama / username / ODP"></div>
+  <div id="list"></div>
+  <div class="lg">Isi titik: hijau aktif, merah mati, abu belum terbaca. Cincin: redaman ≥ −25 dBm baik, −25 s/d −27 batas, &lt; −27 buruk. Redaman dibaca dari GenieACS/OLT saat modem diklik. Garis biru tebal = uplink antar ODP. Klik kanan peta untuk menambah.</div>
+</aside>
+<main><div id="map"></div></main>
+<div id="ctx"><div onclick="add('m')">Tambah modem di sini</div><div onclick="add('o')">Tambah ODP / splitter di sini</div></div>
+<datalist id="dl"></datalist>
+<div id="modal"><div id="box"><h2 id="mt2"></h2><div class="co" id="co"></div><div id="fields"></div>
+  <div class="row"><button onclick="closeM()">Batal</button><button class="p" onclick="saveF()">Simpan</button></div></div></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=(u,m='GET',b)=>fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+let D={modems:[],odps:[]},S={ok:false,users:{},secrets:[]},map,mk={},ln={},iw,pos,ed,cur='',R={};
+const C={ok:'#2ecc71',bad:'#ef4444',warn:'#f5a524',na:'#8b9bb0'};
+const FM=[['username','Username PPPoE','text','list'],['nama','Nama pelanggan'],['telp','No. HP'],['paket','Paket / profile'],['odpId','ODP / splitter','odp'],['alamat','Alamat','textarea'],['catatan','Catatan','textarea']];
+const FO=[['name','Nama ODP'],['rasio','Rasio splitter','rasio'],['uplinkId','Uplink ODP (sambungan dari ODP lain)','up'],['redaman','Redaman input (dBm)','number'],['catatan','Catatan','textarea']];
+const FF={m:FM,o:FO};
+
+(async()=>{
+  const {gmapsKey}=await api('/config');
+  if(!gmapsKey){$('#map').innerHTML='<p style="padding:20px">GMAPS_KEY belum diisi di file .env</p>';return}
+  window.start=start;
+  const s=document.createElement('script');s.src=`https://maps.googleapis.com/maps/api/js?key=${gmapsKey}&callback=start`;document.head.appendChild(s);
+})();
+
+async function start(){
+  map=new google.maps.Map($('#map'),{center:{lat:-6.9,lng:107.6},zoom:12,mapTypeId:'hybrid',streetViewControl:false,fullscreenControl:false});
+  iw=new google.maps.InfoWindow();iw.addListener('closeclick',()=>cur='');
+  map.addListener('rightclick',e=>{pos=e.latLng;const c=$('#ctx');c.style.left=e.domEvent.clientX+'px';c.style.top=e.domEvent.clientY+'px';c.style.display='block'});
+  map.addListener('click',()=>$('#ctx').style.display='none');
+  map.addListener('dragstart',()=>$('#ctx').style.display='none');
+  $('#q').oninput=sidebar;
+  await reload(true);await poll();setInterval(poll,30000);
+}
+async function reload(fit){D=await api('/data');draw();if(fit&&(D.modems.length+D.odps.length)){const b=new google.maps.LatLngBounds();[...D.modems,...D.odps].forEach(x=>b.extend({lat:+x.lat,lng:+x.lng}));map.fitBounds(b,60)}}
+async function poll(){
+  S=await api('/status');
+  $('#mt').innerHTML=`<i style="background:${S.ok?C.ok:C.bad}"></i>`+(S.ok?'MikroTik terhubung':'MikroTik gagal: '+esc(S.error));
+  fillDl();
+  draw();
+}
+const fillDl=()=>{const own=(ed&&ed.t==='m'&&ed.o.username||'').toLowerCase(),used=new Set(D.modems.map(m=>(m.username||'').toLowerCase()));
+  $('#dl').innerHTML=S.secrets.filter(s=>s.name.toLowerCase()===own||!used.has(s.name.toLowerCase())).map(s=>`<option value="${esc(s.name)}">${esc(s.profile)}</option>`).join('')};
+let view='all';const setView=v=>{view=view===v?'all':v;sidebar()};
+const cnt=id=>D.modems.filter(m=>m.odpId===id).length;
+const st=m=>!S.ok?'na':S.users[m.username]?.online?'ok':'bad';
+const rd=m=>{const r=R[m.id]?.rx;return r==null?'na':r>=-25?'ok':r>=-27?'warn':'bad'};
+const cap=o=>parseInt((o.rasio||'').split(':')[1])||0;
+const portUsed=o=>cnt(o.id)+D.odps.filter(p=>p.uplinkId===o.id).length;
+const rxHtml=x=>{const r=R[x.id];if(!r||r.loading)return 'memuat…';return r.rx!=null?`<b style="color:${C[rd(x)]}">${r.rx} dBm</b> <small>(${esc(r.source)})</small>${r.path?`<br><small>${esc(r.path)} = ${esc(r.raw)}</small>`:''}`:`<span style="color:#b45309">tidak tersedia</span><br><small>${esc(r.error)}</small>`};
+async function fetchR(id){R[id]={loading:true,t:Date.now()};try{R[id]={...(await api('/redaman/'+id)),t:Date.now()}}catch(e){R[id]={rx:null,error:e.message,t:Date.now()}}draw();if(cur==='m'+id)info('m',id,true)}
+
+function draw(){
+  if(!map)return;const seen=new Set();
+  D.odps.forEach(o=>{
+    const k='o'+o.id;seen.add(k);
+    let m=mk[k];if(!m){m=mk[k]=new google.maps.Marker({map,draggable:true,zIndex:5});m.addListener('click',()=>info('o',o.id));m.addListener('dragend',e=>move('odps',o.id,e.latLng))}
+    m.setOptions({position:{lat:+o.lat,lng:+o.lng},title:o.name,label:{text:String(cnt(o.id)),color:'#fff',fontWeight:'700',fontSize:'11px'},
+      icon:{path:'M-10-10h20v20h-20z',fillColor:C.odp,fillOpacity:1,strokeColor:'#fff',strokeWeight:2,scale:1}});
+  });
+  D.odps.forEach(o=>{const up=D.odps.find(p=>p.id===o.uplinkId),uk='u'+o.id;if(!up)return;seen.add(uk);
+    if(!ln[uk])ln[uk]=new google.maps.Polyline({map,zIndex:3});
+    ln[uk].setOptions({path:[{lat:+o.lat,lng:+o.lng},{lat:+up.lat,lng:+up.lng}],strokeColor:'#3b82f6',strokeWeight:3,strokeOpacity:.9})});
+  D.modems.forEach(x=>{
+    const k='m'+x.id;seen.add(k);
+    let m=mk[k];if(!m){m=mk[k]=new google.maps.Marker({map,draggable:true,zIndex:10});m.addListener('click',()=>info('m',x.id));m.addListener('dragend',e=>move('modems',x.id,e.latLng))}
+    m.setOptions({position:{lat:+x.lat,lng:+x.lng},title:x.nama||x.username,
+      icon:{path:google.maps.SymbolPath.CIRCLE,scale:8,fillColor:C[st(x)],fillOpacity:1,strokeColor:C[rd(x)],strokeWeight:4}});
+    const o=D.odps.find(p=>p.id===x.odpId),lk='l'+x.id;seen.add(lk);
+    if(o){const path=[{lat:+x.lat,lng:+x.lng},{lat:+o.lat,lng:+o.lng}];
+      if(!ln[lk])ln[lk]=new google.maps.Polyline({map,strokeWeight:2,strokeOpacity:.8});
+      ln[lk].setOptions({path,strokeColor:C[st(x)]})}
+    else if(ln[lk]){ln[lk].setMap(null);delete ln[lk];seen.delete(lk)}
+  });
+  [mk,ln].forEach(h=>Object.keys(h).forEach(k=>{if(!seen.has(k)){h[k].setMap(null);delete h[k]}}));
+  sidebar();
+}
+async function move(t,id,ll){await api(`/${t}/${id}`,'PUT',{lat:ll.lat(),lng:ll.lng()});await reload()}
+
+function sidebar(){
+  const A=D.modems.filter(m=>st(m)==='ok'),X=D.modems.filter(m=>st(m)==='bad');
+  $('#stats').innerHTML=[['Modem',D.modems.length,'m'],['Aktif',A.length,'a'],['Mati',X.length,'x'],['ODP',D.odps.length,'o']].map(([l,n,v])=>`<div class="${view===v?'on':''}" onclick="setView('${v}')"><b>${n}</b><span>${l}</span></div>`).join('');
+  const q=$('#q').value.toLowerCase();
+  const os=view==='all'||view==='o'?D.odps.filter(o=>(o.name||'').toLowerCase().includes(q)):[];
+  const ms=(view==='o'?[]:view==='a'?A:view==='x'?X:D.modems).filter(m=>((m.nama||'')+(m.username||'')).toLowerCase().includes(q));
+  const gt={all:'Pelanggan',m:'Semua modem',a:'Modem aktif',x:'Modem mati'}[view];
+  $('#list').innerHTML=(os.length?'<div class="grp">ODP / splitter ('+os.length+')</div>':'')+
+    os.map(o=>`<div class="it" onclick="go('o','${o.id}')"><span class="sq"></span><div>${esc(o.name)}<small>${cnt(o.id)} pengguna · rasio ${esc(o.rasio)||'–'} · ${portUsed(o)}/${cap(o)||'?'} port</small></div></div>`).join('')+
+    (ms.length?'<div class="grp">'+gt+' ('+ms.length+')</div>':'')+
+    ms.map(m=>{const u=S.users[m.username]||{},od=D.odps.find(p=>p.id===m.odpId);return `<div class="it" onclick="go('m','${m.id}')"><span class="dot" style="background:${C[st(m)]}"></span><div>${esc(m.nama||m.username)}<small>${esc(m.username)}${od?' · '+esc(od.name):''}${st(m)==='bad'?' · mati, terakhir hidup '+(esc(u.lastOut)||'tidak diketahui'):''}</small></div></div>`}).join('')||
+    (os.length||ms.length?'':'<div class="grp">'+(D.modems.length+D.odps.length?'Tidak ada data.':'Belum ada data. Klik kanan pada peta untuk menambah modem atau ODP.')+'</div>');
+}
+function go(t,id){const x=(t==='m'?D.modems:D.odps).find(v=>v.id===id);map.panTo({lat:+x.lat,lng:+x.lng});map.setZoom(18);info(t,id)}
+
+function info(t,id,skip){
+  cur=t+id;
+  const x=(t==='m'?D.modems:D.odps).find(v=>v.id===id);if(!x)return;let h;
+  if(t==='m'){
+    const u=S.users[x.username]||{},o=D.odps.find(p=>p.id===x.odpId),s=st(x),r=R[x.id],i=(r&&r.info)||{};
+    const g=v=>(!r||r.loading)?'memuat…':(esc(v)||'–');
+    h=`<div class="tag m">MODEM</div><table>
+    <tr><td>Nama</td><td><b>${esc(x.nama)||'–'}</b></td></tr>
+    <tr><td>Status</td><td><b style="color:${C[s]}">${s==='ok'?'Aktif':s==='bad'?'Tidak aktif':'Belum terbaca'}</b></td></tr>
+    ${s==='bad'?`<tr><td>Terakhir hidup</td><td>${esc(u.lastOut)||'tidak diketahui'}</td></tr>`:''}
+    <tr><td>Username</td><td>${esc(x.username)}</td></tr>
+    ${u.address?`<tr><td>IP / uptime</td><td>${esc(u.address)} / ${esc(u.uptime)}</td></tr>`:''}
+    <tr><td>Redaman</td><td>${rxHtml(x)}</td></tr>
+    <tr><td>Merk</td><td>${g(i.brand)}</td></tr><tr><td>Tipe</td><td>${g(i.model)}</td></tr>
+    <tr><td>SN Modem</td><td>${g(i.sn)}</td></tr><tr><td>MAC Address</td><td>${g(i.mac)}</td></tr>
+    <tr><td>ODP</td><td>${o?esc(o.name):'belum terhubung'}</td></tr>
+    <tr><td>Rasio splitter</td><td>${o?esc(o.rasio)||'–':'–'}</td></tr>
+    <tr><td>Paket</td><td>${esc(x.paket)||'–'}</td></tr><tr><td>HP</td><td>${esc(x.telp)||'–'}</td></tr>
+    <tr><td>Alamat</td><td>${esc(x.alamat)||'–'}</td></tr>
+    ${x.catatan?`<tr><td>Catatan</td><td>${esc(x.catatan)}</td></tr>`:''}</table>`;
+  }else{
+    const ms=D.modems.filter(m=>m.odpId===id),up=D.odps.find(p=>p.id===x.uplinkId);
+    h=`<div class="tag">ODP</div><table>
+    <tr><td>Nama</td><td><b>${esc(x.name)}</b></td></tr>
+    <tr><td>Rasio splitter</td><td>${esc(x.rasio)||'–'}</td></tr>
+    <tr><td>Uplink</td><td>${up?esc(up.name):'– (ODP utama)'}</td></tr>
+    <tr><td>Pengguna</td><td><b>${ms.length}</b> (${ms.filter(m=>st(m)==='ok').length} aktif)</td></tr>
+    <tr><td>Port terpakai</td><td>${portUsed(x)} / ${cap(x)||'?'}</td></tr>
+    <tr><td>Redaman input</td><td>${x.redaman?esc(x.redaman)+' dBm':'–'}</td></tr>
+    <tr><td>Modem terhubung</td><td>${ms.length?ms.map(m=>`<div><span style="color:${C[st(m)]}">●</span> ${esc(m.nama||m.username)}</div>`).join(''):'–'}</td></tr>
+    ${x.catatan?`<tr><td>Catatan</td><td>${esc(x.catatan)}</td></tr>`:''}</table>`;
+  }
+  h+=`<div style="text-align:center"><button onclick="edit('${t}','${id}')">Edit</button><button onclick="del('${t}','${id}')" style="background:#fee2e2;color:#000">Hapus</button></div>`;
+  iw.setContent(`<div class="iw">${h}</div>`);iw.setPosition({lat:+x.lat,lng:+x.lng});iw.open(map);
+  if(t==='m'&&!skip&&(!R[id]||Date.now()-R[id].t>60000))fetchR(id);
+}
+const edit=(t,id)=>{cur='';iw.close();openForm(t,(t==='m'?D.modems:D.odps).find(v=>v.id===id))};
+async function del(t,id){if(!confirm('Hapus data ini?'))return;cur='';iw.close();await api(`/${t==='m'?'modems':'odps'}/${id}`,'DELETE');await reload()}
+function add(t){$('#ctx').style.display='none';openForm(t,{lat:pos.lat(),lng:pos.lng()})}
+
+function openForm(t,o){
+  ed={t,o};
+  $('#mt2').textContent=(o.id?'Edit ':'Tambah ')+(t==='m'?'modem':'ODP / splitter');
+  $('#co').textContent=`Koordinat ${(+o.lat).toFixed(6)}, ${(+o.lng).toFixed(6)}`;
+  $('#fields').innerHTML=FF[t].map(([k,l,ty,x])=>{
+    const v=o[k]??'',w=ty==='textarea'||k==='username'||k==='name'||ty==='up'?' class="w"':'';
+    const f=ty==='textarea'?`<textarea id="f_${k}" rows="2">${esc(v)}</textarea>`
+      :ty==='odp'||ty==='up'?`<select id="f_${k}"><option value="">${ty==='up'?'— tidak ada (ODP utama) —':'— belum terhubung —'}</option>${D.odps.filter(p=>ty==='odp'||p.id!==o.id).map(p=>`<option value="${p.id}" ${p.id===v?'selected':''}>${esc(p.name)}${ty==='odp'?` (${cnt(p.id)}/${cap(p)||'?'})`:''}</option>`).join('')}</select>`
+      :ty==='rasio'?`<select id="f_${k}">${['1:2','1:4','1:8','1:16'].map(z=>`<option ${z===(v||'1:8')?'selected':''}>${z}</option>`).join('')}</select>`
+      :ty==='pon'?`<select id="f_${k}">${['','1','2'].map(z=>`<option value="${z}" ${z===String(v)?'selected':''}>${z||'—'}</option>`).join('')}</select>`
+      :`<input id="f_${k}" type="${ty||'text'}" step="any" value="${esc(v)}" ${x?'list="dl"':''}>`;
+    return `<label${w}>${l}${f}</label>`}).join('');
+  if(t==='m')$('#f_username').onchange=e=>{const s=S.secrets.find(z=>z.name===e.target.value);if(s&&!$('#f_paket').value)$('#f_paket').value=s.profile||''};
+  fillDl();$('#modal').style.display='flex';
+}
+const closeM=()=>$('#modal').style.display='none';
+async function saveF(){
+  const {t,o}=ed,b={...o};FF[t].forEach(([k])=>b[k]=$('#f_'+k).value.trim());
+  if(t==='m'){
+    if(!b.username)return alert('Username PPPoE wajib diisi.');
+    const dup=D.modems.find(m=>m.id!==o.id&&(m.username||'').toLowerCase()===b.username.toLowerCase());
+    if(dup)return alert('Username PPPoE sudah terdaftar atas nama '+(dup.nama||dup.username)+'.');
+    const p=D.odps.find(z=>z.id===b.odpId);
+    if(p&&cap(p)&&D.modems.filter(m=>m.odpId===p.id&&m.id!==o.id).length+D.odps.filter(z=>z.uplinkId===p.id).length>=cap(p)&&!confirm('Kapasitas ODP sudah penuh. Tetap simpan?'))return;
+    delete R[o.id];
+  }else{
+    if(!b.name)return alert('Nama ODP wajib diisi.');
+    for(let z=b.uplinkId,n=0;z&&n<50;n++){if(z===o.id)return alert('Uplink membentuk putaran (loop).');z=(D.odps.find(p=>p.id===z)||{}).uplinkId}
+    const up=D.odps.find(p=>p.id===b.uplinkId);
+    if(up&&cap(up)&&cnt(up.id)+D.odps.filter(z=>z.uplinkId===up.id&&z.id!==o.id).length>=cap(up)&&!confirm('Port ODP uplink sudah penuh. Tetap simpan?'))return;
+  }
+  await api(`/${t==='m'?'modems':'odps'}${o.id?'/'+o.id:''}`,o.id?'PUT':'POST',b);
+  closeM();await reload();
+}
+</script></body></html>
